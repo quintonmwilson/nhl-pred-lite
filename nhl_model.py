@@ -39,6 +39,7 @@ Depends on goalie_features.py (fitter + goalie ratings).
 """
 
 import json
+from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
 
@@ -646,6 +647,67 @@ def build_slate(upcoming, last_played, last_date):
     return out
 
 
+def usual_mix_effects(D):
+    """Leak-free 'usual goalie mix' effect for every team-game, as the live app would have priced it that
+    morning: the goalies still available to the team (nhl_starters.available) weighted by their share of
+    recent starts (last night's starter at the league back-to-back rate on the 2nd night of a back-to-back),
+    each rated from games strictly before that date. Returns one row per (game_id, opponent) - i.e. the
+    effect of `opponent`'s goalies on the scoring team - with opp_goalie_effect and, when GSAx is on,
+    opp_goalie_effect_gsax. Cached in D. Note: the back-to-back repeat rate is a league constant from all
+    seasons (a tiny leak)."""
+    if D.get("_mix_cache") is not None:
+        return D["_mix_cache"]
+    import nhl_starters as ns
+    g = D["gk"].sort_values(["game_date", "game_id"]).reset_index(drop=True)
+    k, spg, mg = D["k_shots"], D["spg"], D["mean_goals"]
+    gsax = bool(D.get("gsax_on")) and "gsax" in g.columns
+    k_att, apg = D.get("k_attempts"), D.get("attempts_per_game")
+    b2b_same = b2b_same_goalie_rate(g)
+    state = ns.State()
+    sav, sho, gsx, att = defaultdict(float), defaultdict(float), defaultdict(float), defaultdict(float)
+    lg_s = lg_n = lg_g = lg_a = 0.0
+    last_date, rows = {}, []
+    for d, day in g.groupby("game_date", sort=True):
+        lg = lg_s / lg_n if lg_n > 0 else 0.905
+        lgx = lg_g / lg_a if lg_a > 0 else 0.0
+        for gid, team in day[["game_id", "team"]].drop_duplicates().itertuples(index=False):
+            pool, hist = ns.available(state, team, d)
+            if pool and hist and last_date.get(team) is not None and (d - last_date[team]).days == 1:
+                ls = hist[-1][1]
+                others = {p: v for p, v in pool.items() if p != ls}
+                tot = sum(others.values())
+                if ls in pool and tot > 0:
+                    pool = {ls: b2b_same, **{p: (1 - b2b_same) * v / tot for p, v in others.items()}}
+            e_sv = e_gx = 0.0
+            if pool:
+                tot = sum(pool.values())
+                for p, w in pool.items():
+                    e_sv += w / tot * ((sav[p] + k * lg) / (sho[p] + k) - lg) * spg
+                    if gsax:
+                        e_gx += w / tot * (gsx[p] - lgx * att[p]) / (att[p] + k_att) * apg
+            row = {"game_id": gid, "opponent": team, "opp_goalie_effect": e_sv / mg}
+            if gsax:
+                row["opp_goalie_effect_gsax"] = e_gx / mg
+            rows.append(row)
+        state.add_day(day)
+        for r in day.itertuples(index=False):
+            sav[r.player_id] += r.saves
+            sho[r.player_id] += r.shots_against
+            if gsax:
+                gsx[r.player_id] += r.gsax
+                att[r.player_id] += r.attempts
+        lg_s += day["saves"].sum()
+        lg_n += day["shots_against"].sum()
+        if gsax:
+            lg_g += day["gsax"].sum()
+            lg_a += day["attempts"].sum()
+        for t in day["team"].unique():
+            last_date[t] = d
+    out = pd.DataFrame(rows).drop_duplicates(["game_id", "opponent"], keep="last")
+    D["_mix_cache"] = out
+    return out
+
+
 # ======================================================================================
 # Walk-forward backtest
 # ======================================================================================
@@ -653,22 +715,45 @@ def build_slate(upcoming, last_played, last_date):
 def walk_forward(data_dir="data", n_seasons=3, half_life_days=DEFAULT_HALF_LIFE, alpha=DEFAULT_ALPHA,
                  carryover=DEFAULT_CARRYOVER, shot_blend=DEFAULT_SHOT_BLEND, xg_blend=DEFAULT_XG_BLEND,
                  goalie_xg_blend=DEFAULT_GOALIE_XG_BLEND, confidence_k=DEFAULT_CONFIDENCE_K,
-                 goalies="auto", margin_cal=True, rest=True, refit_days=30, D=None, log=print):
+                 goalies="auto", margin_cal=True, rest=True, refit_days=30, D=None, log=print,
+                 goalie_mode="starter", include_current=False):
     """Refit every `refit_days` using only earlier games and predict the next block. Scores regular-season
     games in the last n_seasons. Goalie ratings are leak-free (each uses only earlier games).
+    goalie_mode: "starter" = test games use the ACTUAL starter's rating (the old behaviour; only knowable
+                 once starters are confirmed); "mix" = test games use each team's usual goalie mix as of
+                 that date, exactly like the live app and prediction log. Training always uses actual starters
+                 (as the live fit does), so only the predictions change.
+    include_current: also score the season in progress (normally skipped until it has 500+ games).
     Note on xG: the team ratings only use xG from earlier games, but the xG shot model itself
     (model/xg_params.json) is fitted on all seasons. That's a league-level shot-quality curve, so the leak
     is small, but for a strict test refit nhl_xg.py on seasons before the test window.
     Note on goalies: test games use the ACTUAL starter's rating (known only once starters are confirmed),
-    while the live prediction log uses each team's usual mix, so live scores will run a little worse."""
+    while the live prediction log uses each team's usual mix - use goalie_mode="mix" to match it."""
     D = D or load_data(data_dir, use_goalies=goalies, log=log)
     fin, teams = D["fin"], D["teams"]
     use_g = D["goalies_on"] and goalies is not False
     long_base = goalie_mix(D["long"], goalie_xg_blend if (use_g and D.get("gsax_on")) else 0.0)
     long_base = long_base if rest else long_base.assign(b2b=0, opp_b2b=0)
+    long_pred = long_base                       # rows the test predictions are made from
+    if goalie_mode == "mix" and use_g:
+        mix = usual_mix_effects(D)
+        lp = D["long"].drop(columns=["opp_goalie_effect", "opp_goalie_effect_gsax"], errors="ignore")
+        lp = lp.merge(mix, on=["game_id", "opponent"], how="left")
+        for c in ("opp_goalie_effect", "opp_goalie_effect_gsax"):
+            if c in lp.columns:
+                lp[c] = lp[c].fillna(0.0)
+        if "opp_goalie_effect_gsax" not in D["long"].columns:
+            lp = lp.drop(columns=["opp_goalie_effect_gsax"], errors="ignore")
+        long_pred = goalie_mix(lp, goalie_xg_blend if D.get("gsax_on") else 0.0)
+        long_pred = long_pred if rest else long_pred.assign(b2b=0, opp_b2b=0)
+    elif goalie_mode not in ("starter", "mix"):
+        raise ValueError(f"goalie_mode must be 'starter' or 'mix', not {goalie_mode!r}")
     seasons = sorted(fin["season"].unique())
     complete = [s for s in seasons if (fin["season"] == s).sum() > 500]
     tests = [s for s in complete[-n_seasons:] if s != seasons[0]]
+    cur = seasons[-1]
+    if include_current and cur not in tests and ((fin["season"] == cur) & (fin["game_type"] == 2)).sum() >= 50:
+        tests.append(cur)
     rows = []
     for s in tests:
         sg = fin[(fin["season"] == s) & (fin["game_type"] == 2)]
@@ -692,7 +777,7 @@ def walk_forward(data_dir="data", n_seasons=3, half_life_days=DEFAULT_HALF_LIFE,
                 tlh, tla = stretch_lams(tlh, tla, confidence_k)
                 mw = fit_grid_weights(tlh, tla, tg["home_reg"].values, tg["away_reg"].values,
                                       _recency(tg["game_date"], a, half_life_days) * tg["type_weight"].values)
-            lh, la = _home_away_lams(beta, teams, extra, long_base, chunk["game_id"].values)
+            lh, la = _home_away_lams(beta, teams, extra, long_pred, chunk["game_id"].values)
             lh, la = stretch_lams(lh, la, confidence_k)
             for i, g in enumerate(chunk.itertuples()):
                 gd = GameDist(lh[i], la[i], hot, mw)
