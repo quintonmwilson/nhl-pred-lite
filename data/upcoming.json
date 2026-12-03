@@ -1,29 +1,5 @@
 [
  {
-  "game_id": 2026020445,
-  "date": "2026-12-02",
-  "start_utc": "2026-12-03T00:30:00Z",
-  "game_type": 2,
-  "home": "MTL",
-  "away": "TBL"
- },
- {
-  "game_id": 2026020446,
-  "date": "2026-12-02",
-  "start_utc": "2026-12-03T01:00:00Z",
-  "game_type": 2,
-  "home": "STL",
-  "away": "PIT"
- },
- {
-  "game_id": 2026020447,
-  "date": "2026-12-02",
-  "start_utc": "2026-12-03T02:30:00Z",
-  "game_type": 2,
-  "home": "UTA",
-  "away": "WPG"
- },
- {
   "game_id": 2026020448,
   "date": "2026-12-03",
   "start_utc": "2026-12-04T00:00:00Z",
@@ -246,5 +222,53 @@
   "game_type": 2,
   "home": "VAN",
   "away": "DAL"
+ },
+ {
+  "game_id": 2026020476,
+  "date": "2026-12-06",
+  "start_utc": "2026-12-06T20:00:00Z",
+  "game_type": 2,
+  "home": "PIT",
+  "away": "SJS"
+ },
+ {
+  "game_id": 2026020477,
+  "date": "2026-12-06",
+  "start_utc": "2026-12-06T22:00:00Z",
+  "game_type": 2,
+  "home": "STL",
+  "away": "NSH"
+ },
+ {
+  "game_id": 2026020478,
+  "date": "2026-12-06",
+  "start_utc": "2026-12-07T00:00:00Z",
+  "game_type": 2,
+  "home": "MTL",
+  "away": "OTT"
+ },
+ {
+  "game_id": 2026020479,
+  "date": "2026-12-06",
+  "start_utc": "2026-12-07T00:00:00Z",
+  "game_type": 2,
+  "home": "CHI",
+  "away": "EDM"
+ },
+ {
+  "game_id": 2026020480,
+  "date": "2026-12-06",
+  "start_utc": "2026-12-07T01:00:00Z",
+  "game_type": 2,
+  "home": "ANA",
+  "away": "WPG"
+ },
+ {
+  "game_id": 2026020481,
+  "date": "2026-12-06",
+  "start_utc": "2026-12-07T01:00:00Z",
+  "game_type": 2,
+  "home": "SEA",
+  "away": "BUF"
  }
 ]
