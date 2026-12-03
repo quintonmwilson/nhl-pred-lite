@@ -62,7 +62,7 @@ def test_ladder_is_coherent():
     # Over 6 wins exactly when Over 6.5 wins (pushes don't count), and doesn't lose when Over 5.5 wins
     assert ov.loc[6.0, "p"] == pytest.approx(ov.loc[6.5, "p"])
     assert ov.loc[6.0, "p"] + ov.loc[6.0, "push"] == pytest.approx(ov.loc[5.5, "p"])
-    assert set(tot["line"]) == {6.5 + 0.5 * k for k in range(-6, 7)}
+    assert set(tot["line"]) == {5.5, 6.0, 6.5, 7.0, 7.5}        # posted +- 1 goal: what Hard Rock offers
     w3 = legs[legs["market"] == "3-way"].set_index("side")["p"]
     assert w3.sum() == pytest.approx(1.0) and (legs.loc[legs["market"] == "3-way", "push"] == 0).all()
     assert w3["home"] < ml["home"] and 0.15 < w3["draw"] < 0.35      # regulation ties ~ 20-25 %

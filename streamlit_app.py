@@ -807,8 +807,8 @@ with tab_track:
     gp_ = parlays[parlays["status"].isin(["W", "L"])] if not parlays.empty else pd.DataFrame()
     if gp_.empty:
         st.info("No graded parlays yet. They're logged by refresh.py and graded the morning after."
-                + (" Backtest on the season's logged games (cap 80%): 2 legs expected 63% / hit 69%, 3 legs 49% / 57%, "
-                   "4 legs 39% / 46% (24-35 nights each)." if parlays.empty else ""))
+                + (" Backtest on the season's logged games (cap 80%): 2 legs expected 62% / hit 66%, 3 legs 48% / 60%, "
+                   "4 legs 38% / 42% (24-35 nights each)." if parlays.empty else ""))
     else:
         one = gp_.drop_duplicates("parlay_id")
         rows = []
