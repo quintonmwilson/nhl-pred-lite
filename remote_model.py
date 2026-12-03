@@ -19,7 +19,7 @@ import requests
 import streamlit as st
 
 RAW_BASE = "https://raw.githubusercontent.com/quintonmwilson/nhl-pred-lite/main/model/"
-MODEL_FILES = ["model_artifact.json", "prediction_log.csv", "edge_log.csv"]
+MODEL_FILES = ["model_artifact.json", "prediction_log.csv", "edge_log.csv", "parlays.csv"]
 SYNC_TTL = 120          # seconds between GitHub checks (raw.githubusercontent.com itself caches ~5 min)
 USE_REMOTE = os.environ.get("NHL_MODEL_SOURCE", "github").lower() != "local"
 SYNC_DIR = Path(tempfile.gettempdir()) / "nhl_model_synced"
@@ -49,11 +49,11 @@ def _sync(local_dir: str) -> None:
 
 
 def resolve_model_files(local_dir: Path):
-    """Returns (artifact_path, prediction_log_path, edge_log_path, version_key)."""
+    """Returns (artifact_path, prediction_log_path, edge_log_path, parlays_path, version_key)."""
     d = local_dir
     if USE_REMOTE:
         _sync(str(local_dir))
         d = SYNC_DIR
     art = d / MODEL_FILES[0]
     version = art.stat().st_mtime if art.exists() else 0.0
-    return art, d / MODEL_FILES[1], d / MODEL_FILES[2], version
+    return art, d / MODEL_FILES[1], d / MODEL_FILES[2], d / MODEL_FILES[3], version

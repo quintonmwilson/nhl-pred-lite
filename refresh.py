@@ -24,10 +24,17 @@ Run once in the morning and once shortly before the first puck drop to capture o
   python refresh.py --skip-fetch --push   (late run: skips the slow data fetch, still pulls fresh odds)
   python refresh.py --no-odds             # don't call the odds API this run
 
-Flags (edge log): a side is flagged by nhl_model.flag_rule - model at least 3 points above Hard Rock's no-vig
-probability AND Pinnacle leaning the same way (or, with no Pinnacle price, the side isn't an underdog).
-Rows record which rule flagged them (flag_rule: v1 = old edge-only rule, v2 = current), so the Track Record
-never re-grades old picks with a rule chosen after seeing their results.
+Flags (edge log): a side is flagged by nhl_model.flag_rule (v3) - the model's chance BLENDED with Hard Rock's
+no-vig chance (nhl_model.MARKET_WEIGHT_MODEL) at least 4 points above the no-vig chance, Pinnacle leaning the same
+way (or, with no Pinnacle price, the side isn't an underdog), and the market gate open (the model has beaten
+the market's price on that market's recent games; see nhl_model.market_gate). open_model_p / open_edge stay
+the RAW model figures; the blended edge is MARKET_WEIGHT_MODEL x open_edge.
+Rows record which rule flagged them (flag_rule: v1 = edge only, v2 = + Pinnacle, v3 = current), so the Track
+Record never re-grades old picks with a rule chosen after seeing their results.
+
+Parlays: after the edge log, nhl_parlays.py suggests today's 2-, 3- and 4-leg parlays from market-anchored leg
+probabilities and logs them to model/parlays.csv (one row per leg). Pending suggestions are replaced on every
+refresh until one of their games starts, then locked, and graded win/fail once their games are final.
 
 Closing-line value: Pinnacle's closing no-vig probability minus its opening no-vig probability for the
 side (Hard Rock's when Pinnacle has no price at that line). Positive = the market moved toward the pick.
@@ -57,6 +64,7 @@ ARTIFACT = ROOT / "model" / "model_artifact.json"
 PRED_LOG = ROOT / "model" / "prediction_log.csv"
 XG_PARAMS = ROOT / "model" / "xg_params.json"
 EDGE_LOG = ROOT / "model" / "edge_log.csv"
+PARLAYS_LOG = ROOT / "model" / "parlays.csv"
 STARTER_CALIB = ROOT / "model" / "starter_calibration.json"
 UPCOMING = ROOT / "data" / "upcoming.json"
 LOCAL_ONLY = {"shots.parquet", "shot_xg.parquet"}   # too big to commit twice a day; never pushed
@@ -84,7 +92,7 @@ def git(*args, check=True, capture=False):
 
 def published_files():
     """Model files + the data the next refresh needs (minus the big shot-level files)."""
-    files = [ARTIFACT, PRED_LOG, EDGE_LOG, XG_PARAMS, UPCOMING, STARTER_CALIB]
+    files = [ARTIFACT, PRED_LOG, EDGE_LOG, PARLAYS_LOG, XG_PARAMS, UPCOMING, STARTER_CALIB]
     files += sorted(p for p in (ROOT / "data").glob("*.parquet") if p.name not in LOCAL_ONLY)
     return [p for p in files if p.exists()]
 
@@ -162,6 +170,7 @@ def update_prediction_log(art, data_dir):
                "home_b2b": hb, "away_b2b": ab,
                "p_home_win": r["p_home_win"], "p_home_reg": r["p_home_reg"], "p_tie_reg": r["p_tie_reg"],
                "p_away_reg": r["p_away_reg"], "exp_home": r["exp_home"], "exp_away": r["exp_away"],
+               "lam_home": r["lam_home"], "lam_away": r["lam_away"],
                "logged_at": datetime.now().isoformat(timespec="seconds"),
                "model_through": art["meta"]["trained_through"]}
         # totals at the two common lines
@@ -246,7 +255,7 @@ def add_clv(log):
 
 
 def update_edge_log(art, data_dir):
-    from nhl_model import EDGE_FLAG, FLAG_RULE, Predictor, american_to_decimal, load_data
+    from nhl_model import FLAG_RULE, Predictor, american_to_decimal, load_data
     pred = Predictor(art)
     log = pd.read_csv(EDGE_LOG) if EDGE_LOG.exists() else pd.DataFrame()
     key = ["game_id", "market", "side"]
@@ -328,8 +337,32 @@ def update_edge_log(art, data_dir):
         print(f"  edge log [{rule}]: {len(fr)} flagged | settled {rec.get('win', 0)}-{rec.get('loss', 0)}-"
               f"{rec.get('push', 0)}, {pd.to_numeric(settled['profit']).sum():+.2f} units, "
               f"avg CLV {100 * pd.to_numeric(fr['clv']).mean():+.2f} pts")
-    print(f"  edge log: {len(log)} sides (flag = edge >= {100 * EDGE_FLAG:.0f} pts + Pinnacle agrees) "
+    print(f"  edge log: {len(log)} sides (flag = blended edge >= 4 pts + Pinnacle agrees + market gate open) "
           f"-> {EDGE_LOG.relative_to(ROOT)}")
+
+
+# ------------------------------------------------------------------------------------------
+# Parlay suggestions: replace pending ones whose games haven't started, grade finished ones
+# ------------------------------------------------------------------------------------------
+
+def update_parlays(art, data_dir):
+    import nhl_parlays as npl
+    from nhl_model import Predictor, load_data
+    pred = Predictor(art)
+    board, _ = npl.slate_board(pred)
+    new = npl.parlay_rows(npl.suggest(board)) if not board.empty else pd.DataFrame(columns=npl.LOG_COLS)
+    old = pd.read_csv(PARLAYS_LOG, dtype={"game_id": str}) if PARLAYS_LOG.exists() else pd.DataFrame()
+    parlays = npl.merge_parlays(old, new)
+    if parlays is None or parlays.empty:
+        print("  parlays: nothing to suggest yet (needs Hard Rock moneyline + total prices)")
+        return
+    fin = load_data(data_dir, log=lambda *a: None)["fin"].drop_duplicates("game_id").set_index("game_id")
+    parlays = npl.grade_parlays(parlays, fin[["home_score", "away_score", "home_reg", "away_reg"]])
+    PARLAYS_LOG.parent.mkdir(exist_ok=True)
+    parlays.to_csv(PARLAYS_LOG, index=False)
+    done = parlays[parlays["status"].isin(["W", "L"])].drop_duplicates("parlay_id")
+    print(f"  parlays: {new['parlay_id'].nunique()} suggested from {len(board)} legs | record "
+          f"{(done['status'] == 'W').sum()}-{(done['status'] == 'L').sum()} -> {PARLAYS_LOG.relative_to(ROOT)}")
 
 
 def backtest_summary(data_dir, **kw):
@@ -412,7 +445,9 @@ def main():
     upcoming = json.loads(UPCOMING.read_text()) if UPCOMING.exists() else []
     print("\n=== Retrain model ===")
     from nhl_model import load_artifact, save_artifact, train_artifact
-    art = train_artifact(ROOT / "data", upcoming=upcoming, log=lambda *a: print(" ", *a), **settings)
+    edge_log = pd.read_csv(EDGE_LOG) if EDGE_LOG.exists() else None
+    art = train_artifact(ROOT / "data", upcoming=upcoming, edge_log=edge_log, log=lambda *a: print(" ", *a),
+                         **settings)
     try:                              # projected starters: shown in the app (probabilities use the usual mix)
         import nhl_starters
         art["starters"] = nhl_starters.project_slate(nhl_starters.load_goalies(ROOT / "data"), art["slate"],
@@ -461,6 +496,12 @@ def main():
         update_edge_log(art, ROOT / "data")
     except Exception as e:
         print(f"  [warn] edge log not updated: {e}")
+
+    print("\n=== Parlay suggestions ===")
+    try:
+        update_parlays(art, ROOT / "data")
+    except Exception as e:
+        print(f"  [warn] parlays not updated: {e}")
 
     if args.push:
         publish(f"Update model through {m['trained_through']}")

@@ -1,7 +1,7 @@
 """
 streamlit_app.py - NHL game predictor
 
-Reads only model/model_artifact.json, model/prediction_log.csv and model/edge_log.csv (written by refresh.py).
+Reads only model/model_artifact.json, prediction_log.csv, edge_log.csv and parlays.csv (written by refresh.py).
 Streamlit Cloud doesn't reliably pull the data-only commits from the Daily refresh Action, so the deployed app
 copies those files straight from GitHub every couple of minutes (remote_model.py).
 Run locally against your own files:  NHL_MODEL_SOURCE=local streamlit run streamlit_app.py
@@ -13,21 +13,27 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from nhl_model import EDGE_FLAG, FLAG_RULE, Predictor, load_artifact
+import nhl_parlays as npl
+from nhl_model import FLAG_RULE, MARKET_WEIGHT_MODEL, MIN_EDGE, STAR_EDGES, Predictor, load_artifact
 from remote_model import resolve_model_files
 
 ROOT = Path(__file__).parent
 # Latest model files from GitHub (or model/ when NHL_MODEL_SOURCE=local). ART_MT changes only when the
 # model file's contents change, and every cache below is keyed on it.
-ART_PATH, LOG_PATH, EDGE_PATH, ART_MT = resolve_model_files(ROOT / "model")
+ART_PATH, LOG_PATH, EDGE_PATH, PARLAYS_PATH, ART_MT = resolve_model_files(ROOT / "model")
 MODEL_CODE = ROOT / "nhl_model.py"
 USUAL = "Unknown - use team's usual mix"
 CUSTOM = "Custom matchup"
 EARLY_GP = 10
 STALE_HOURS = 6
 NHL_MARKETS = ["Moneyline", "Puck line", "Total"]
-EDGE_BUCKETS = [(-np.inf, 0.04, "Under 4 pts"), (0.04, 0.07, "4–7 pts"), (0.07, np.inf, "7+ pts")]
-RULE_NAMES = {"v2": "Current rule (Pinnacle agrees)", "v1": "Old rule (edge only)"}
+# star tiers on the BLENDED edge (model blended with the no-vig book, nhl_model.MARKET_WEIGHT_MODEL)
+EDGE_BUCKETS = [(-np.inf, STAR_EDGES[0], f"Under {100 * STAR_EDGES[0]:.0f} pts"),
+                (STAR_EDGES[0], STAR_EDGES[1], f"{100 * STAR_EDGES[0]:.0f}–{100 * STAR_EDGES[1]:.0f} pts ★"),
+                (STAR_EDGES[1], STAR_EDGES[2], f"{100 * STAR_EDGES[1]:.0f}–{100 * STAR_EDGES[2]:.0f} pts ★★"),
+                (STAR_EDGES[2], np.inf, f"{100 * STAR_EDGES[2]:.0f}+ pts ★★★")]
+RULE_NAMES = {"v3": "Current rule (blended edge 4+ pts, Pinnacle agrees, market gate open)",
+              "v2": "Dec rule (raw edge 3+ pts, Pinnacle agrees)", "v1": "First rule (raw edge 3+ pts)"}
 
 st.set_page_config(page_title="NHL Game Predictor", page_icon="🏒", layout="wide")
 
@@ -79,6 +85,12 @@ def get_log(mtime: float) -> pd.DataFrame:
 @st.cache_data(show_spinner=False)
 def get_edges(mtime: float) -> pd.DataFrame:
     return pd.read_csv(EDGE_PATH)
+
+
+@st.cache_data(show_spinner=False)
+def get_parlays(mtime: float) -> pd.DataFrame:
+    p = pd.read_csv(PARLAYS_PATH, dtype={"game_id": str, "parlay_id": str})
+    return p
 
 
 # ------------------------------------------------------------------ formatting / odds helpers
@@ -135,9 +147,18 @@ def lean(proj, line, over="Over", under="Under"):
     return f'<span class="lean">{over if d > 0 else under} {abs(d):.2f}</span>'
 
 
-def stars(edge):
-    """Same tiers the Track record tab grades: under 4 pts, 4-7, 7+."""
-    return 3 if edge >= 0.07 else (2 if edge >= 0.04 else 1)
+def stars(blend_edge):
+    """Stars on the blended edge (same tiers the Track Record grades): 4+, 6+, 8+ pts."""
+    return int(sum(blend_edge >= t for t in STAR_EDGES))
+
+
+def blended(market, raw_edge):
+    return MARKET_WEIGHT_MODEL.get(market, 0.5) * raw_edge
+
+
+def now_bucket(minutes=5):
+    """Changes every few minutes, so cached boards drop games once they start."""
+    return int(pd.Timestamp.now(tz="UTC").timestamp() // (60 * minutes))
 
 
 def quarter_kelly(p, us):
@@ -280,8 +301,16 @@ def board_rows(art_mt: float, code_mt: float, primary: str) -> list[dict]:
                          "price": e["price"], "model": e["model_cond"], "fair": e["fair"], "edge": e["edge"],
                          "ev": e["ev"], "ref_fair": e["ref_fair"], "hold": e["hold"],
                          "ref_agrees": e.get("ref_agrees"), "flag": bool(e.get("flag")),
+                         "bp": e.get("blend_p", e["model_cond"]), "bedge": e.get("blend_edge", e["edge"]),
+                         "bev": e.get("blend_ev", e["ev"]), "gate_open": e.get("gate_open", True),
                          "src": go[primary].get("source", primary)})
     return rows
+
+
+@st.cache_resource(show_spinner=False)
+def leg_board(art_mt: float, code_mt: float, primary: str, bucket: int):
+    """(legs board, {game_id: anchored joint distribution}) for slate games with Hard Rock ML + total prices."""
+    return npl.slate_board(get_predictor(art_mt, code_mt), primary=primary)
 
 
 st.title("🏒 NHL Game Predictor")
@@ -294,95 +323,233 @@ if pd.notna(_fitted) and _today.month not in (7, 8) and (_today - _fitted).total
     st.warning(f"The model hasn't been refreshed since {_fitted:%b %-d, %I:%M %p}. Results, the Track Record and "
                "today's slate are out of date - check the Daily refresh workflow in GitHub Actions.")
 
-tab_board, tab_slate, tab_game, tab_track, tab_model = st.tabs(
-    ["🎯 Edges board", "📅 Today's Slate", "🧮 Game Markets", "📈 Track Record", "📊 Model"])
+tab_parlay, tab_slate, tab_game, tab_track, tab_model = st.tabs(
+    ["🎲 Parlay Picks", "📅 Today's Slate", "🧮 Game Markets", "📈 Track Record", "📊 Model"])
 
-# ================================================================== Edges board
-with tab_board:
+parlays = get_parlays(PARLAYS_PATH.stat().st_mtime) if PARLAYS_PATH.exists() else pd.DataFrame()
+
+
+def gate_note():
+    """'Paused: ...' for markets whose gate is closed (the model hasn't beaten the price on its recent games)."""
+    gate = {k: v for k, v in (pred.art.get("market_gate") or {}).items() if "follows" not in v}
+    closed = [(k, v) for k, v in gate.items() if not v.get("open")]
+    if not closed:
+        return ""
+    return ("⏸ Paused: " + " · ".join(
+        f"{k} (Brier model {v['model']:.4f} vs {BOOK} {v['line']:.4f}, last {v['n']} games)" if v.get("model") is not None
+        and v["n"] >= 150 else f"{k} (only {v['n']} games with a line so far)" for k, v in closed)
+        + ". A market flags single bets only while the model beats the book's price on its recent games. "
+        "Parlay legs and Game Markets aren't affected.")
+
+
+def leg_when(s):
+    return et_time(s, "%a %I:%M %p") if s is not None and not pd.isna(s) and s != "" else ""
+
+
+# ================================================================== Single-bet edges (inside Parlay Picks)
+def render_edges_board():
     if not odds.get("games"):
         st.info("No sportsbook odds in this model file yet. Set an Odds API key (see nhl_odds.py) and run "
                 "`python refresh.py --skip-fetch --push`.")
+        return
+    age_h = (pd.Timestamp.now(tz="UTC") - pd.to_datetime(odds["pulled_at"], utc=True)).total_seconds() / 3600
+    if age_h > STALE_HOURS:
+        st.warning(f"These prices are {age_h:.0f} hours old. Lines move; check {BOOK} before acting.")
+    note = gate_note()
+    if note:
+        st.caption(note)
+    rows = board_rows(ART_MT, CODE_MT, PRIMARY)
+    if not rows:
+        st.info(f"No {BOOK} prices for the upcoming games yet. Books often post NHL lines the day before.")
+        return
+    bd = pd.DataFrame(rows)
+    now = pd.Timestamp.now(tz="UTC")
+    bd["_start"] = [pd.to_datetime(s, utc=True) if s else pd.Timestamp(d, tz="America/New_York").tz_convert("UTC")
+                    for s, d in zip(bd["start"], bd["date"])]
+    bd["started"] = bd["_start"] <= now
+    # sharp-confirmed: Pinnacle leans the same way at the same line; with no Pinnacle price, not an underdog
+    bd["confirmed"] = [bool(a) if a is not None and not pd.isna(a) else f >= 0.5
+                       for a, f in zip(bd["ref_agrees"], bd["fair"])]
+    days = sorted(bd["date"].unique())
+    upcoming = [d for d in days if not bd.loc[bd["date"] == d, "started"].all()]
+    default_day = upcoming[0] if upcoming else days[-1]
+    day = st.segmented_control("Day", days + ["All"], default=default_day, label_visibility="collapsed",
+                               format_func=lambda d: d if d == "All" else day_label(d), key="eb_day")
+    c1, c2 = st.columns([3, 2])
+    mkts = c1.pills("Markets", NHL_MARKETS, selection_mode="multi", default=NHL_MARKETS,
+                    label_visibility="collapsed", key="eb_mk")
+    thr = c2.select_slider("Minimum blended edge", [0, 2, 4, 6, 8], 4, key="eb_thr",
+                           format_func=lambda x: f"{x}+ pts" if x else "Every side")
+    sharp_only = st.toggle(f"Only sides {REF_BOOK} agrees with", value=True, key="eb_sharp",
+                           help=f"Shows a side only when {REF_BOOK}'s no-vig chance is also above {BOOK}'s "
+                                f"(or, with no {REF_BOOK} price, when it isn't an underdog). Part of the rule the "
+                                "Track Record grades.")
+    day = day or default_day
+    if day != "All":
+        bd = bd[bd["date"] == day]
+    show = bd[bd["market"].isin(mkts or NHL_MARKETS)]
+    if thr:
+        show = show[show["bedge"] >= thr / 100]
+    if sharp_only:
+        show = show[show["confirmed"]]
+    show = show.sort_values(["_start", "bedge"], ascending=[True, False])
+    st.caption(f"{len(show)} of {len(bd)} priced sides · {bd['game'].nunique()} games · average {BOOK} margin "
+               f"{100 * bd['hold'].mean():.1f}% · blended = "
+               + ", ".join(f"{k} {100 * w:.0f}% model" for k, w in MARKET_WEIGHT_MODEL.items())
+               + f", rest {BOOK}'s no-vig chance · edge = blended chance minus no-vig chance · usual goalie mix")
+    if show.empty:
+        st.info("Nothing clears the threshold right now. That's normal on most nights - the market is usually "
+                "close to the model.")
+        return
+    cols = st.columns(2)
+    for i, (_, e) in enumerate(show.iterrows()):
+        when = ('<span class="chip warn">started</span>' if e["started"]
+                else f'<span class="chip">{et_time(e["_start"])}</span>')
+        k = quarter_kelly(e["bp"], e["price"])
+        has_ref = not pd.isna(e["ref_fair"])
+        ref_t = tile(REF_BOOK, pct(e["ref_fair"]) if has_ref else "—", "sharp fair" if has_ref else "not posted")
+        warn = ""
+        if not e["gate_open"]:
+            warn = f'<div style="margin-top:6px"><span class="chip warn">⏸ {e["market"]} paused (market gate)</span></div>'
+        elif e["bedge"] > 0 and e["confirmed"] and has_ref:
+            warn = f'<div style="margin-top:6px"><span class="chip ok">✓ {REF_BOOK} leans this way</span></div>'
+        elif has_ref and e["bedge"] > 0 and e["ref_fair"] <= e["fair"]:
+            warn = (f'<div style="margin-top:6px"><span class="chip warn">⚠ {REF_BOOK} sides with '
+                    f'{BOOK}, not the model</span></div>')
+        elif e["bedge"] > 0 and not e["confirmed"]:
+            warn = ('<div style="margin-top:6px"><span class="chip warn">⚠ underdog with no sharp price '
+                    '- not flagged</span></div>')
+        if e["src"] == "hardrockbet":
+            warn += ('<div style="margin-top:6px"><span class="chip">main Hard Rock feed - confirm '
+                     'the FL price</span></div>')
+        model_t = tile("Blended / book", pct(e["bp"]), f"model {pct(e['model'])} · book {pct(e['fair'])}")
+        edge_t = tile("Edge", f"{100 * e['bedge']:+.1f} pts", f"EV {100 * e['bev']:+.1f}%")
+        kelly_t = tile("¼ Kelly", f"{100 * k:.1f}%" if k > 0 else "no bet", "of bankroll")
+        star_txt = "★" * stars(e["bedge"]) if e["bedge"] > 0 else ""
+        cols[i % 2].markdown(f"""
+        <div class="card">
+          <div class="head"><span class="chip mk">{e['market']}</span>{when}</div>
+          <div class="sel">{e['label']} <span class="muted">({price_txt(e['price'])})</span></div>
+          <div class="muted">{e['game']} · <span class="stars">{star_txt}</span></div>
+          <div class="grid">{model_t}{edge_t}{kelly_t}{ref_t}</div>{warn}
+        </div>""", unsafe_allow_html=True)
+    st.caption(f"{REF_BOOK} is the sharp market's view at the same line: if it sides with {BOOK} rather than "
+               "the model, the edge is more likely the model's own error. Set confirmed starters on the Game "
+               "Markets tab to re-price a game.")
+
+
+# ================================================================== Parlay picks
+with tab_parlay:
+    board, joints = leg_board(ART_MT, CODE_MT, PRIMARY, now_bucket())
+    st.markdown("#### 🎲 Today's parlays")
+    st.caption(f"Each leg's win chance comes from a score distribution centred on {BOOK}'s moneyline and total "
+               f"(the model adds {npl.MODEL_WEIGHT:.0%}), with real overtime/shootout odds, so a 75% leg should win "
+               "about 75% of the time. Suggested parlays take the most likely leg in each game, one leg per game, "
+               "capped so legs still pay something.")
+    cap = st.select_slider("Leg strength", options=[0.65, 0.70, 0.75, 0.80, 0.85], value=npl.LEG_MAX_PROB,
+                           format_func=lambda x: f"legs up to {x:.0%}", key="pp_cap",
+                           help="Higher = safer legs, shorter odds. The tracked parlays use "
+                                f"{npl.LEG_MAX_PROB:.0%}; other settings are for exploring and aren't tracked.")
+    tracked = cap == npl.LEG_MAX_PROB
+    open_p = pd.DataFrame()
+    if tracked and not parlays.empty:
+        open_p = parlays[parlays["status"] == "pending"]
+        open_p = open_p[~open_p["parlay_id"].isin(open_p.loc[open_p["leg_status"] != "pending", "parlay_id"])]
+    if open_p.empty and not board.empty:          # nothing logged yet (or a custom cap): build from the board
+        open_p = npl.parlay_rows(npl.suggest(board, max_p=cap))
+        if not tracked and not open_p.empty:
+            st.caption("Custom leg strength: these parlays aren't logged or graded.")
+    if open_p.empty:
+        st.info(f"No parlays yet: they need at least two games with {BOOK} moneyline and total prices that haven't "
+                "started. Books usually post NHL lines the day before.")
     else:
-        age_h = (pd.Timestamp.now(tz="UTC") - pd.to_datetime(odds["pulled_at"], utc=True)).total_seconds() / 3600
-        if age_h > STALE_HOURS:
-            st.warning(f"These prices are {age_h:.0f} hours old. Lines move; check {BOOK} before acting.")
-        rows = board_rows(ART_MT, CODE_MT, PRIMARY)
-        if not rows:
-            st.info(f"No {BOOK} prices for the upcoming games yet. Books often post NHL lines the day before.")
-        else:
-            bd = pd.DataFrame(rows)
-            now = pd.Timestamp.now(tz="UTC")
-            bd["_start"] = [pd.to_datetime(s, utc=True) if s else pd.Timestamp(d, tz="America/New_York").tz_convert("UTC")
-                            for s, d in zip(bd["start"], bd["date"])]
-            bd["started"] = bd["_start"] <= now
-            # sharp-confirmed: Pinnacle leans the same way at the same line; with no Pinnacle price, not an underdog
-            bd["confirmed"] = [bool(a) if a is not None and not pd.isna(a) else f >= 0.5
-                               for a, f in zip(bd["ref_agrees"], bd["fair"])]
-            days = sorted(bd["date"].unique())
-            upcoming = [d for d in days if not bd.loc[bd["date"] == d, "started"].all()]
-            default_day = upcoming[0] if upcoming else days[-1]
-            day = st.segmented_control("Day", days + ["All"], default=default_day, label_visibility="collapsed",
-                                       format_func=lambda d: d if d == "All" else day_label(d), key="eb_day")
-            c1, c2 = st.columns([3, 2])
-            mkts = c1.pills("Markets", NHL_MARKETS, selection_mode="multi", default=NHL_MARKETS,
-                            label_visibility="collapsed", key="eb_mk")
-            thr = c2.select_slider("Minimum edge", [0, 2, 3, 4, 5, 7], 3, key="eb_thr",
-                                   format_func=lambda x: f"{x}+ pts" if x else "Every side")
-            sharp_only = st.toggle(f"Only sides {REF_BOOK} agrees with", value=True, key="eb_sharp",
-                                   help=f"Shows a side only when {REF_BOOK}'s no-vig chance is also above {BOOK}'s "
-                                        f"(or, with no {REF_BOOK} price, when it isn't an underdog). This is the rule "
-                                        "the Track Record grades. Early-season flags without that agreement went "
-                                        "9-14 and underdog flags 3-10.")
-            day = day or default_day
-            if day != "All":
-                bd = bd[bd["date"] == day]
-            show = bd[bd["market"].isin(mkts or NHL_MARKETS)]
-            if thr:
-                show = show[show["edge"] >= thr / 100]
-            if sharp_only:
-                show = show[show["confirmed"]]
-            show = show.sort_values(["_start", "edge"], ascending=[True, False])
-            st.caption(f"{len(show)} of {len(bd)} priced sides · {bd['game'].nunique()} games · average {BOOK} margin "
-                       f"{100 * bd['hold'].mean():.1f}% · edge = model chance (pushes excluded) minus {BOOK}'s no-vig "
-                       "chance · uses each team's usual goalie mix")
-            if show.empty:
-                st.info("Nothing clears the threshold right now. That's normal on many nights - the market is "
-                        "usually close to the model.")
-            else:
-                cols = st.columns(2)
-                for i, (_, e) in enumerate(show.iterrows()):
-                    when = ('<span class="chip warn">started</span>' if e["started"]
-                            else f'<span class="chip">{et_time(e["_start"])}</span>')
-                    k = quarter_kelly(e["model"], e["price"])
-                    has_ref = not pd.isna(e["ref_fair"])
-                    ref_t = tile(REF_BOOK, pct(e["ref_fair"]) if has_ref else "—", "sharp fair" if has_ref else "not posted")
-                    warn = ""
-                    if e["edge"] > 0 and e["confirmed"] and has_ref:
-                        warn = (f'<div style="margin-top:6px"><span class="chip ok">✓ {REF_BOOK} leans this way'
-                                '</span></div>')
-                    elif has_ref and e["edge"] > 0 and e["ref_fair"] <= e["fair"]:
-                        warn = (f'<div style="margin-top:6px"><span class="chip warn">⚠ {REF_BOOK} sides with '
-                                f'{BOOK}, not the model</span></div>')
-                    elif e["edge"] > 0 and not e["confirmed"]:
-                        warn = ('<div style="margin-top:6px"><span class="chip warn">⚠ underdog with no sharp price '
-                                '- not flagged</span></div>')
-                    if e["src"] == "hardrockbet":
-                        warn += ('<div style="margin-top:6px"><span class="chip">main Hard Rock feed - confirm '
-                                 'the FL price</span></div>')
-                    model_t = tile("Model / book", pct(e["model"]), f"book {pct(e['fair'])}")
-                    edge_t = tile("Edge", f"{100 * e['edge']:+.1f} pts", f"EV {100 * e['ev']:+.1f}%")
-                    kelly_t = tile("¼ Kelly", f"{100 * k:.1f}%" if k > 0 else "no bet", "of bankroll")
-                    star_txt = "★" * stars(e["edge"]) if e["edge"] > 0 else ""
-                    cols[i % 2].markdown(f"""
-                    <div class="card">
-                      <div class="head"><span class="chip mk">{e['market']}</span>{when}</div>
-                      <div class="sel">{e['label']} <span class="muted">({price_txt(e['price'])})</span></div>
-                      <div class="muted">{e['game']} · <span class="stars">{star_txt}</span></div>
-                      <div class="grid">{model_t}{edge_t}{kelly_t}{ref_t}</div>{warn}
-                    </div>""", unsafe_allow_html=True)
-            st.caption(f"{REF_BOOK} is the sharp market's view at the same line: if it sides with {BOOK} rather than "
-                       "the model, the edge is more likely the model's own error. Set confirmed starters on the Game "
-                       "Markets tab to re-price a game. The Track Record tab shows whether flagged edges have held up.")
+        days = sorted(open_p["date"].unique())
+        day = st.segmented_control("Parlay day", days, default=days[0], label_visibility="collapsed",
+                                   format_func=day_label, key="parlay_day")
+        todays = open_p[open_p["date"] == (day or days[0])]
+        pcols = st.columns(max(1, todays["parlay_id"].nunique()))
+        for c, (pid, legs) in zip(pcols, todays.groupby("parlay_id", sort=True)):
+            legs = legs.sort_values("leg_no")
+            pp = float(legs["p_parlay"].iloc[0])
+            rows_html = "".join(
+                f'<div style="margin-top:7px"><b>{l["label"]}</b> <span class="muted">· {pct(l["p"])}</span><br>'
+                f'<span class="muted">{l["matchup"]} · {leg_when(l["start_utc"])}</span></div>'
+                for _, l in legs.iterrows())
+            c.markdown(f"""
+            <div class="card">
+              <div class="head"><span class="chip mk">{len(legs)}-leg parlay</span>
+                <span class="chip">fair {american(pp)}</span></div>
+              <div class="sel">{pct(pp)} to hit</div>
+              <div class="muted">fair payout {1 / pp:.2f}× stake</div>
+              {rows_html}
+            </div>""", unsafe_allow_html=True)
+            offered = c.number_input(f"{BOOK} odds", value=None, step=5, placeholder="e.g. +150",
+                                     key=f"odds_{pid}_{cap}", help="American odds the book offers for this parlay")
+            if offered and abs(offered) >= 100:
+                dec = to_decimal(offered)
+                ev = pp * dec - 1
+                c.markdown(f"{'🟢 better' if ev > 0 else '🔴 worse'} than fair · EV {100 * ev:+.1f}% per bet")
+
+    st.markdown("#### 🧩 Build your own")
+    if board.empty:
+        st.info(f"No open games with {BOOK} moneyline and total prices.")
+    else:
+        f1, f2, f3 = st.columns([3, 2, 2])
+        games = f1.multiselect("Games", sorted(board["matchup"].unique()), placeholder="All games", key="leg_games")
+        mk_sel = f2.pills("Markets", npl.MARKETS, selection_mode="multi", default=npl.MARKETS, key="leg_mk")
+        lo, hi = f3.slider("Leg win %", 0.50, 0.95, (npl.LEG_MIN_PROB, 0.85), 0.01, format="%.2f", key="leg_rng")
+        main_only = st.toggle("Main lines only (no alternates)", value=False, key="leg_main")
+        v = board[board["p"].between(lo, hi) & board["market"].isin(mk_sel or npl.MARKETS)]
+        if games:
+            v = v[v["matchup"].isin(games)]
+        if main_only:
+            v = v[~v["alt"]]
+        v = v.sort_values(["date", "start_utc", "matchup", "p"], ascending=[True, True, True, False]).reset_index(drop=True)
+        shown = pd.DataFrame({"Day": pd.to_datetime(v["date"]).dt.strftime("%a"), "Game": v["matchup"],
+                              "Leg": v["label"], "Type": np.where(v["alt"], v["market"] + " (alt)", v["market"]),
+                              "Win %": v["p"], "Push": v["push"].map(lambda x: pct(x) if x > 1e-9 else ""),
+                              "Fair odds": (v["p"] / (1 - v["push"])).map(american), "Model alone": v["model_p"]})
+        st.caption("Tick legs to combine them. Legs from the same game are priced together on that game's score grid "
+                   "(a team's puck line and the Under aren't independent). Whole-number totals can push: a push "
+                   "doesn't lose the parlay, so it counts toward the combined chance; fair odds exclude the push.")
+        ev_ = st.dataframe(shown, hide_index=True, width="stretch", height=380, on_select="rerun",
+                           selection_mode="multi-row", key="legs_tbl", column_config={
+                               "Win %": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1),
+                               "Model alone": st.column_config.NumberColumn(format="percent")})
+        picked = v.iloc[ev_.selection.rows] if ev_.selection.rows else v.iloc[:0]
+        if len(picked):
+            pp = npl.parlay_prob(picked, joints)
+            naive = float(np.prod((picked["p"] + picked["push"]).values))
+            m1, m2, m3 = st.columns(3)
+            m1.metric(f"{len(picked)}-leg chance to hit", pct(pp),
+                      delta=(f"{100 * (pp - naive):+.1f} pts vs independent" if abs(pp - naive) > 0.002 else None),
+                      delta_color="off")
+            m2.metric("Fair odds", american(pp), help=f"Fair payout {1 / pp:.2f}× stake" if pp > 0 else None)
+            offered = m3.number_input("Book odds", value=None, step=5, placeholder="e.g. +250", key="own_odds")
+            if offered and abs(offered) >= 100:
+                dec = to_decimal(offered)
+                st.markdown(f"{'🟢 better' if pp * dec > 1 else '🔴 worse'} than fair · EV {100 * (pp * dec - 1):+.1f}% per bet")
+            if picked["game_id"].duplicated().any():
+                st.caption("Same-game legs: check the book allows them together (same-game parlay rules).")
+
+    done_p = parlays[parlays["status"].isin(["W", "L"])] if not parlays.empty else pd.DataFrame()
+    if not done_p.empty:
+        st.markdown("#### Recent results")
+        recent = done_p[pd.to_datetime(done_p["date"]) >= pd.to_datetime(done_p["date"]).max() - pd.Timedelta(days=6)]
+        rc = st.columns(3)
+        mark = {"W": "✅", "L": "❌", "P": "➖", "pending": "•"}
+        for i, (pid, legs) in enumerate(sorted(recent.groupby("parlay_id"), key=lambda x: x[0], reverse=True)):
+            legs = legs.sort_values("leg_no")
+            stt = legs["status"].iloc[0]
+            rc[i % 3].markdown(f"""
+            <div class="card"><div class="head"><span class="chip mk">{len(legs)} legs · {day_label(legs['date'].iloc[0])}</span>
+            <span class="chip {stt}">{'HIT' if stt == 'W' else 'MISS'}</span></div>
+            <div class="muted" style="margin-top:6px">said {pct(legs['p_parlay'].iloc[0])}</div>
+            {''.join(f'<div>{mark.get(l["leg_status"], "•")} {l["label"]} <span class="muted">{pct(l["p"])}</span></div>' for _, l in legs.iterrows())}
+            </div>""", unsafe_allow_html=True)
+
+    with st.expander("🎯 Single-bet edges (model vs book)"):
+        render_edges_board()
 
 # ================================================================== Slate
 with tab_slate:
@@ -635,6 +802,37 @@ REC_CFG = {"Win %": st.column_config.NumberColumn(format="percent"),
                                                     help="Closing no-vig prob. minus opening no-vig prob. (margin-free)")}
 
 with tab_track:
+    # ---------------------------------------------------------------- parlays
+    st.markdown("#### Parlays")
+    gp_ = parlays[parlays["status"].isin(["W", "L"])] if not parlays.empty else pd.DataFrame()
+    if gp_.empty:
+        st.info("No graded parlays yet. They're logged by refresh.py and graded the morning after."
+                + (" Backtest on the season's logged games (cap 80%): 2 legs expected 63% / hit 69%, 3 legs 49% / 57%, "
+                   "4 legs 39% / 46% (24-35 nights each)." if parlays.empty else ""))
+    else:
+        one = gp_.drop_duplicates("parlay_id")
+        rows = []
+        for k, d in [("All", one)] + [(f"{n} legs", one[one["n_legs"] == n]) for n in sorted(one["n_legs"].unique())]:
+            w, l = int((d["status"] == "W").sum()), int((d["status"] == "L").sum())
+            rows.append({"Parlays": k, "Record": f"{w}-{l}", "Hit %": w / (w + l) if w + l else np.nan,
+                         "Expected hit %": d["p_parlay"].mean(), "Count": len(d)})
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", column_config={
+            "Hit %": st.column_config.NumberColumn(format="percent"),
+            "Expected hit %": st.column_config.NumberColumn(format="percent")})
+        legs_ = parlays[parlays["leg_status"].isin(["W", "L", "P"])].drop_duplicates(["date", "game_id", "label"])
+        if len(legs_):
+            cal = legs_.assign(won=(legs_["leg_status"] == "W").astype(float),
+                               band=pd.cut(legs_["p"], [0, .6, .7, .75, .8, .85, 1])).groupby("band", observed=True).agg(
+                Said=("p", "mean"), Won=("won", "mean"), Legs=("won", "size")).reset_index()
+            cal["band"] = cal["band"].astype(str)
+            st.markdown("**Are the leg probabilities right?** (each leg counted once; a push counts as not winning)")
+            st.dataframe(cal.rename(columns={"band": "Leg win % band"}), hide_index=True, width="stretch", column_config={
+                "Said": st.column_config.NumberColumn(format="percent"),
+                "Won": st.column_config.NumberColumn(format="percent")})
+        st.caption("Parlays are graded hit or miss only: any losing leg misses it; a pushed leg doesn't. Payouts "
+                   "aren't graded since the book's parlay price isn't logged. A parlay hits less often than its legs, "
+                   "so compare Hit % with Expected hit %.")
+
     # ---------------------------------------------------------------- flagged edges
     st.markdown(f"#### Flagged edges at {BOOK}")
     el = get_edges(EDGE_PATH.stat().st_mtime) if EDGE_PATH.exists() else pd.DataFrame()
@@ -653,11 +851,11 @@ with tab_track:
         markets = [m for m in NHL_MARKETS if (done["market"] == m).any()] + \
             sorted(set(done["market"]) - set(NHL_MARKETS))
 
-        rules = [r for r in (FLAG_RULE, "v1") if (done["flag_rule"] == r).any()]
+        rules = [r for r in (FLAG_RULE, "v2", "v1") if (done["flag_rule"] == r).any()]
         f0, f1, f2 = st.columns([2, 2, 3])
         rule_pick = f0.segmented_control("Rule", rules + ["All"], default=rules[0] if rules else "All",
                                          format_func=lambda r: {"All": "All flags", FLAG_RULE: "Current rule",
-                                                                "v1": "Old rule"}.get(r, r),
+                                                                "v2": "Dec rule", "v1": "First rule"}.get(r, r),
                                          label_visibility="collapsed", key="rec_rule")
         window = f1.segmented_control("Period", ["7D", "30D", "Season", "All"], default="All",
                                       label_visibility="collapsed", key="rec_win")
@@ -671,8 +869,9 @@ with tab_track:
         elif window == "Season":                       # NHL season opens in late September / October
             done = done[done["date"] >= pd.Timestamp(last.year if last.month >= 9 else last.year - 1, 9, 1)]
         done = done[done["market"].isin(mks or markets)]
-        st.caption(f"{RULE_NAMES.get(rule_pick, 'Both rules')}. Each pick keeps the rule that flagged it when it was "
-                   f"logged: current rule = edge of {100 * EDGE_FLAG:.0f}+ pts AND {REF_BOOK} leaning the same way.")
+        st.caption(f"{RULE_NAMES.get(rule_pick, 'All rules')}. Each pick keeps the rule that flagged it when it was "
+                   f"logged. Current rule: blended edge of {100 * MIN_EDGE['Puck line']:.0f}+ pts, {REF_BOOK} leaning "
+                   "the same way, and the market gate open.")
 
         if done.empty:
             st.info("No settled flags in this window yet.")
@@ -695,10 +894,11 @@ with tab_track:
             st.dataframe(pd.DataFrame([{"Market": m, **summary(done[done["market"] == m])} for m in markets
                                        if (done["market"] == m).any()]),
                          hide_index=True, width="stretch", column_config=REC_CFG)
-            if "open_edge" in done:   # NHL stand-in for the NBA star tiers: how big the edge was when flagged
+            if "open_edge" in done:   # star tiers: blended edge when flagged (= model share x raw edge)
                 tiers = []
+                be = done["market"].map(MARKET_WEIGHT_MODEL).fillna(0.5) * done["open_edge"]
                 for lo, hi, name in EDGE_BUCKETS:
-                    sub = done[(done["open_edge"] >= lo) & (done["open_edge"] < hi)]
+                    sub = done[(be >= lo) & (be < hi)]
                     if len(sub):
                         tiers.append({"Edge size": name, **summary(sub)})
                 if tiers:
@@ -805,6 +1005,14 @@ with tab_track:
 
 # ================================================================== Model
 with tab_model:
+    _gate = {k: v for k, v in (pred.art.get("market_gate") or {}).items() if "follows" not in v}
+    if _gate:
+        st.markdown("**Market gate** (single-bet flags only while the model beats the book's price on recent games)")
+        st.dataframe(pd.DataFrame([{"Market": k, "Status": "Open" if v["open"] else "Paused", "Games": v["n"],
+                                    "Model Brier": v["model"], f"{BOOK} Brier": v["line"]} for k, v in _gate.items()]),
+                     hide_index=True, width="stretch", column_config={
+                         "Model Brier": st.column_config.NumberColumn(format="%.4f"),
+                         f"{BOOK} Brier": st.column_config.NumberColumn(format="%.4f")})
     st.markdown("**Team ratings** (log scale; higher defense = allows more)")
     st.dataframe(pred.team_ratings().round(3), width="stretch", height=420)
     leaders = pred.goalie_leaders()

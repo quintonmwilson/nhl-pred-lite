@@ -528,7 +528,7 @@ def train_artifact(data_dir="data", half_life_days=DEFAULT_HALF_LIFE, alpha=DEFA
                    carryover=DEFAULT_CARRYOVER, shot_blend=DEFAULT_SHOT_BLEND, xg_blend=DEFAULT_XG_BLEND,
                    goalie_xg_blend=DEFAULT_GOALIE_XG_BLEND, confidence_k=DEFAULT_CONFIDENCE_K,
                    playoff_weight=0.5, use_goalies="auto", min_goalie_coverage=0.95,
-                   pool_starts=25, as_of=None, upcoming=None, log=print):
+                   pool_starts=25, as_of=None, upcoming=None, edge_log=None, log=print):
     D = load_data(data_dir, playoff_weight, use_goalies, min_goalie_coverage, log)
     fin, teams = D["fin"], D["teams"]
     gxb = goalie_xg_blend if D["gsax_on"] else 0.0
@@ -609,6 +609,8 @@ def train_artifact(data_dir="data", half_life_days=DEFAULT_HALF_LIFE, alpha=DEFA
                              fin[["game_date", "away_team"]].rename(columns={"away_team": "t"})]
                             ).groupby("t")["game_date"].max().dt.strftime("%Y-%m-%d").to_dict()
     slate = build_slate(upcoming or [], last_played, last_date)
+    gate = market_gate(edge_log, fin, as_of)
+    log("market gate: " + gate_text(gate))
 
     artifact = {
         "version": ARTIFACT_VERSION,
@@ -626,6 +628,7 @@ def train_artifact(data_dir="data", half_life_days=DEFAULT_HALF_LIFE, alpha=DEFA
         "teams": teams, "beta": beta.tolist(), "extra_cols": extra, "confidence_k": confidence_k,
         "home_ot_win": D["home_ot_win"], "mean_goals": D["mean_goals"], "grid_weights": grid_w,
         "period_shares": shares, "goalies": goalie_block, "last_played": last_played, "slate": slate,
+        "market_gate": gate,
     }
     return _clean(artifact)
 
@@ -860,6 +863,7 @@ class Predictor:
         self.period_shares = {t: {int(k): v for k, v in s.items()} for t, s in art["period_shares"].items()}
         self.slate = art.get("slate", [])
         self.odds = art.get("odds") or {}
+        self.gate = art.get("market_gate") or {}
         self.starters = art.get("starters") or {}        # {game_id: {team: projection}} from nhl_starters.py
         gb = art.get("goalies")
         self.goalies_on = bool(gb)
@@ -868,6 +872,13 @@ class Predictor:
             self.pools = {t: {int(k): float(v) for k, v in p.items()} for t, p in gb["pools"].items()}
             self.last_starter = gb.get("last_starter", {})
             self.b2b_same = gb.get("b2b_same_goalie", 0.2)
+
+    def market_open(self, market):
+        """May this market produce selections? Markets with no gate entry (older model files) are open."""
+        if not USE_MARKET_GATE:
+            return True
+        g = self.gate.get(market)
+        return True if g is None else bool(g.get("open"))
 
     # ---------- goalies ----------
     def projected_starter(self, game_id, team):
@@ -988,10 +999,11 @@ class Predictor:
                    away_b2b=False, primary=None, reference=None):
         """Model vs book at the PRIMARY book's exact lines. One row per side of each priced market:
             market, side, label, line, price, model_p (win), push, model_cond (win | no push),
-            fair (book no-vig, given no push), edge = model_cond - fair, ev (per 1 unit staked, push = refund),
+            fair (book no-vig, given no push), edge = model_cond - fair (RAW), ev (per 1 unit staked, push = refund),
+            blend_p / blend_edge / blend_ev (model blended with the no-vig book, MARKET_WEIGHT_MODEL), stars,
             hold (book margin), ref_fair (reference book no-vig at the SAME line, else None),
             ref_agrees (reference book prices this side above the primary book; None if no reference price),
-            flag (passes the flag rule - see flag_rule)."""
+            gate_open (market_gate), flag (passes the flag rule - see flag_rule)."""
         primary = primary or self.odds.get("primary", "hardrockbet_fl")
         reference = reference or self.odds.get("reference", "pinnacle")
         book, ref = game_odds.get(primary) or {}, game_odds.get(reference) or {}
@@ -1029,13 +1041,20 @@ class Predictor:
                 dec = american_to_decimal(price)
                 cond = p / (1 - push) if push < 1 else 0.0
                 edge = float(cond - f)
+                w = MARKET_WEIGHT_MODEL.get(market, 0.5)
+                bp = w * cond + (1 - w) * float(f)
+                be = blended_edge(edge, market)
+                gopen = self.market_open(market)
                 rows.append({"market": market, "side": side, "label": label, "line": point, "price": int(price),
                              "dec": dec, "model_p": float(p), "push": float(push), "model_cond": float(cond),
                              "fair": float(f), "edge": edge,
                              "ev": float(p * (dec - 1) - max(0.0, 1 - p - push)), "hold": hold,
+                             "blend_p": float(bp), "blend_edge": be,
+                             "blend_ev": float(bp * (1 - push) * (dec - 1) - (1 - bp) * (1 - push)),
+                             "stars": stars(be), "gate_open": gopen,
                              "ref_fair": None if rf is None else float(rf),
                              "ref_agrees": None if rf is None else bool(rf > f),
-                             "flag": flag_rule(edge, float(f), None if rf is None else float(rf))})
+                             "flag": flag_rule(edge, float(f), None if rf is None else float(rf), market, gopen)})
         return rows
 
     # ---------- display helpers ----------
@@ -1059,23 +1078,105 @@ class Predictor:
 
 
 # ======================================================================================
-# Flag rule (shared by refresh.py's edge log and the app's Edges board)
+# Flag rule + market gate (shared by refresh.py's edge log and the app)
 # ======================================================================================
 
-EDGE_FLAG = 0.03            # model minus the primary book's no-vig probability (3 points)
-FLAG_RULE = "v2"            # v1 = edge only; v2 = edge AND the sharp book agrees (see flag_rule)
+EDGE_FLAG = 0.03            # v1/v2: raw model minus the primary book's no-vig probability (3 points)
+FLAG_RULE = "v3"            # v1 = raw edge; v2 = raw edge AND the sharp book agrees; v3 = see flag_rule
+# v3 (Dec 2026). The Oct-Dec audit: 257 flags went 138-119, -17.8u; the raw edge didn't predict results
+# (corr. of model-minus-book with result-minus-book: ML -0.03, puck line +0.07, total -0.08) and the model's
+# Brier score lost to Hard Rock's no-vig price on ML and totals. So the model's chance is now BLENDED with the
+# market before the edge is measured (same weights as the NBA app), the threshold applies to that blended edge,
+# and a market only flags while the model beats the market on its recent games (market_gate).
+MARKET_WEIGHT_MODEL = {"Moneyline": 0.25, "Puck line": 0.5, "Total": 0.5}   # model share; rest = no-vig book
+MIN_EDGE = {"Moneyline": 0.04, "Puck line": 0.04, "Total": 0.04}          # on the BLENDED edge
+STAR_EDGES = (0.04, 0.06, 0.08)   # blended edge needed for 1, 2, 3 stars
+USE_MARKET_GATE = True            # False = flag regardless of the gate (Game Markets prices everything anyway)
+GATE_GAMES = 300                  # recent games with a posted line that the gate looks at
+GATE_MIN_GAMES = 150              # fewer than this -> closed (not enough evidence)
+GATE_MARGIN = 0.0
+# Markets without their own line history follow the closest one that has it (the edge log only has these three).
+GATE_FOLLOWS = {"Team total": "Total", "Period total": "Total", "3-way": "Moneyline"}
 
 
-def flag_rule(edge, fair, ref_fair, min_edge=EDGE_FLAG):
-    """v2: flag a side only when
-         1) the model is at least `min_edge` above Hard Rock's no-vig probability, AND
-         2) Pinnacle's no-vig probability for the same side at the same line is also above Hard Rock's
-            (the sharp market leans the same way), or - when Pinnacle has no price at that line - the side
-            is not an underdog (fair >= 50%).
-    Why: in the first live weeks, flags Pinnacle disagreed with went 9-14 and underdog flags 3-10, while
-    the rest won; the model's raw lean toward underdogs is mostly its own shrinkage, not market error."""
-    if edge is None or not np.isfinite(edge) or edge < min_edge:
+def blended_edge(edge, market):
+    """Edge after blending the model with the no-vig book: w*model + (1-w)*fair - fair = w * raw edge."""
+    return float(MARKET_WEIGHT_MODEL.get(market, 0.5)) * float(edge)
+
+
+def stars(blend_edge):
+    return int(sum(blend_edge >= t for t in STAR_EDGES))
+
+
+def flag_rule(edge, fair, ref_fair, market="Moneyline", gate_open=True, rule=None, min_edge=None):
+    """Should a side be flagged? `edge` is the RAW edge (model chance given no push minus Hard Rock's no-vig chance).
+    v3 (current): blended edge >= MIN_EDGE[market], the sharp book agrees (below) and the market gate is open.
+    v2: raw edge >= EDGE_FLAG and the sharp book agrees.   v1: raw edge >= EDGE_FLAG.
+    Sharp book agrees = Pinnacle's no-vig chance for the same side at the same line is above Hard Rock's, or -
+    when Pinnacle has no price at that line - the side is not an underdog (fair >= 50%). In the first live weeks
+    flags Pinnacle disagreed with went 9-14 and underdog flags 3-10."""
+    rule = rule or FLAG_RULE
+    if edge is None or not np.isfinite(edge):
         return False
+    if rule == "v3":
+        if blended_edge(edge, market) < (MIN_EDGE.get(market, 0.04) if min_edge is None else min_edge):
+            return False
+        if USE_MARKET_GATE and not gate_open:
+            return False
+    elif edge < (EDGE_FLAG if min_edge is None else min_edge):
+        return False
+    if rule == "v1":
+        return True
     if ref_fair is None or not np.isfinite(ref_fair):
         return bool(fair >= 0.5)
     return bool(ref_fair > fair)
+
+
+def gate_history(edge_log, fin):
+    """One row per (game, market) from the edge log, joined to final scores: the model's and the book's chance
+    for the home / over side at the posted line (latest pre-game snapshot), and the outcome. Pushes dropped."""
+    if edge_log is None or len(edge_log) == 0:
+        return pd.DataFrame(columns=["game_id", "date", "market", "p_model", "p_book", "y"])
+    e = edge_log[edge_log["side"].isin(["home", "over"])].copy()
+    num = lambda c: pd.to_numeric(e[c], errors="coerce") if c in e else pd.Series(np.nan, index=e.index)  # noqa: E731
+    e["p_model"] = num("close_model_p").fillna(num("open_model_p"))
+    e["p_book"] = num("close_fair").fillna(num("open_fair"))
+    e["line"] = num("close_line").fillna(num("open_line"))
+    e["game_id"] = pd.to_numeric(e["game_id"], errors="coerce")
+    f = fin.drop_duplicates("game_id").set_index("game_id")
+    e = e[e["game_id"].isin(f.index)].dropna(subset=["p_model", "p_book"])
+    hs = e["game_id"].map(f["home_score"]).astype(float)
+    as_ = e["game_id"].map(f["away_score"]).astype(float)
+    x = np.select([e["market"] == "Moneyline", e["market"] == "Puck line"],
+                  [hs - as_, hs - as_ + e["line"]], hs + as_ - e["line"])
+    e["y"] = (x > 0).astype(float)
+    e = e[np.abs(x) > 1e-9]
+    return e[["game_id", "date", "market", "p_model", "p_book", "y"]].sort_values(["date", "game_id"])
+
+
+def market_gate(edge_log, fin, as_of, n=GATE_GAMES, min_n=GATE_MIN_GAMES, margin=GATE_MARGIN):
+    """Does the model beat the market, per market, on its last `n` games with a posted line before `as_of`?
+    Metric: Brier score of the home / over side at the posted line, model vs Hard Rock's no-vig price. (Hockey
+    lines sit at 5.5/6.5 and +-1.5, so the price - not the line - carries the market's expectation; comparing the
+    line's MAE with the model's would flatter the model.) Open = at least min_n games and model < book - margin."""
+    h = gate_history(edge_log, fin)
+    h = h[pd.to_datetime(h["date"]) < pd.Timestamp(as_of)]
+    gate = {}
+    for mk in ("Moneyline", "Puck line", "Total"):
+        t = h[h["market"] == mk].tail(n)
+        k = int(len(t))
+        e = {"n": k, "metric": "Brier",
+             "model": float(((t["p_model"] - t["y"]) ** 2).mean()) if k else None,
+             "line": float(((t["p_book"] - t["y"]) ** 2).mean()) if k else None}
+        e["open"] = bool(k >= min_n and e["model"] < e["line"] - margin)
+        gate[mk] = e
+    for mk, src in GATE_FOLLOWS.items():
+        gate[mk] = {**gate[src], "follows": src}
+    return gate
+
+
+def gate_text(gate):
+    return " | ".join(f"{k} {'OPEN' if v['open'] else 'closed'} ({v['metric']} model "
+                      f"{'-' if v['model'] is None else round(v['model'], 4)} vs book "
+                      f"{'-' if v['line'] is None else round(v['line'], 4)}, {v['n']} games)"
+                      for k, v in (gate or {}).items() if "follows" not in v)
