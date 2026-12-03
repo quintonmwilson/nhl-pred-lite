@@ -58,11 +58,14 @@ def test_ladder_is_coherent():
     assert (ov["p"].sort_index().diff().dropna() <= 1e-12).all()
     for ln in ov.index:
         assert ov.loc[ln, "p"] + un.loc[ln, "p"] + ov.loc[ln, "push"] == pytest.approx(1.0)
-        assert (ov.loc[ln, "push"] > 0) == (ln % 1 == 0)                 # only whole numbers can push
-    # Over 6 wins exactly when Over 6.5 wins (pushes don't count), and doesn't lose when Over 5.5 wins
-    assert ov.loc[6.0, "p"] == pytest.approx(ov.loc[6.5, "p"])
-    assert ov.loc[6.0, "p"] + ov.loc[6.0, "push"] == pytest.approx(ov.loc[5.5, "p"])
-    assert set(tot["line"]) == {5.5, 6.0, 6.5, 7.0, 7.5}        # posted +- 1 goal: what Hard Rock offers
+    assert set(tot["line"]) == {5.5, 6.5, 7.5} and (tot["push"] == 0).all()   # posted +- 1, .5 lines only
+    # a whole-number POSTED total can push; its alternates stay one goal apart
+    w, Jw = _legs(_game(gid="w", total=6.0))
+    tw = w[w["market"] == "Total"]
+    assert set(tw["line"]) == {5.0, 6.0, 7.0} and (tw["push"] > 0).all()
+    o6 = tw[(tw["side"] == "over") & (tw["line"] == 6.0)].iloc[0]
+    o7 = tw[(tw["side"] == "over") & (tw["line"] == 7.0)].iloc[0]
+    assert o6["p"] == pytest.approx(o7["p"] + o7["push"])      # Over 6 wins exactly when the total is 7+
     w3 = legs[legs["market"] == "3-way"].set_index("side")["p"]
     assert w3.sum() == pytest.approx(1.0) and (legs.loc[legs["market"] == "3-way", "push"] == 0).all()
     assert w3["home"] < ml["home"] and 0.15 < w3["draw"] < 0.35      # regulation ties ~ 20-25 %
@@ -82,9 +85,10 @@ def test_same_game_parlay_uses_joint_grid():
     draw, und = g("3-way", "draw"), g("Total", "under", 5.5)
     joint = npl.parlay_prob(pd.concat([draw, und]), {"1": J})
     assert 0 < joint < draw["p"].iloc[0] and joint != pytest.approx(draw["p"].iloc[0] * und["p"].iloc[0])
-    # a whole-number leg: a push doesn't lose the parlay
-    o6 = g("Total", "over", 6.0)
-    assert npl.parlay_prob(o6, {"1": J}) == pytest.approx(o6["p"].iloc[0] + o6["push"].iloc[0])
+    # a whole-number leg (posted total 6): a push doesn't lose the parlay
+    wl, Jw = _legs(_game(gid="w", total=6.0))
+    o6 = wl[(wl["market"] == "Total") & (wl["side"] == "over") & (wl["line"] == 6.0)]
+    assert npl.parlay_prob(o6, {"w": Jw}) == pytest.approx(o6["p"].iloc[0] + o6["push"].iloc[0])
     # different games multiply
     legs2, J2 = _legs(_game(gid="2"))
     two = pd.concat([ml, legs2[legs2["market"] == "Moneyline"].head(1)])

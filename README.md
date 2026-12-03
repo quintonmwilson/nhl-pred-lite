@@ -14,9 +14,9 @@ The main tab. Built for parlays: every leg's win chance should be trustworthy, a
   reproduces Hard Rock's no-vig moneyline and no-vig Over at the posted total, then centre the game on
   `MODEL_WEIGHT` (10 %) × model + 90 % × market for the total and the home/away split. The grid is the model's:
   Poisson regulation goals re-weighted to real margin/total frequencies, ties settled by one OT/SO goal.
-  Every leg is read off it: moneyline (incl. OT/SO), puck lines ±1.5/±2.5/±3.5, totals in half-goal steps ±1 goal
-  around the posted total (Hard Rock's alternate range), and 3-way regulation (home / tie / away).
-- **Pushes.** Whole-number totals can push. A leg's win % counts a push as not winning; a parlay only fails on a
+  Every leg is read off it: moneyline (incl. OT/SO), puck lines ±1.5/±2.5/±3.5, totals at the posted line ±1 goal
+  (.5 lines only, Hard Rock's alternate range), and 3-way regulation (home / tie / away).
+- **Pushes.** A whole-number posted total can push. A leg's win % counts a push as not winning; a parlay only fails on a
   losing leg, so the combined chance is P(no leg loses). Suggested parlays use push-free legs only.
 - **Calibration** (238 logged games, Oct 16 – Dec 2 2026, `python backtest_parlays.py`): legs rated 59 / 71 / 80 / 90 %
   won 60 / 71 / 80 / 90 %. Model weight 0–0.3 all scored the same (Brier 0.1673–0.1675); the model alone was worse (0.1682).

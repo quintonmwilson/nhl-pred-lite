@@ -37,8 +37,8 @@ LEG_MIN_PROB = 0.60          # legs board default filter
 LEG_MAX_PROB = 0.80          # suggested parlays: legs at most this likely (~-400 fair)
 AGREE_TOL = None             # e.g. 0.05: suggested legs only where the model alone is at most 5 pts less sure
 PUCK_LINES = (1.5, 2.5, 3.5)
-TOTAL_STEPS = 2              # alternate totals: posted total +- 1 goal in half-goal steps (Hard Rock's range:
-                             # a 6.5 posted total has alternates up to 7.5, not 8.5)
+TOTAL_ALT = 1                # alternate totals: posted total +- 1 goal, .5 lines only (Hard Rock's range: a 6.5
+                             # posted total has 5.5 and 7.5, no 8.5 and no whole-number lines)
 PARLAY_SIZES = (2, 3, 4)
 MARKETS = ["Moneyline", "Puck line", "Total", "3-way"]
 
@@ -147,7 +147,7 @@ def _p(leg, J):
     return float(J.p[w].sum()), float(J.p[push].sum())
 
 
-def game_legs(game, JA, JM, puck_lines=PUCK_LINES, total_steps=TOTAL_STEPS):
+def game_legs(game, JA, JM, puck_lines=PUCK_LINES, total_alt=TOTAL_ALT):
     """Every leg for one game. game: dict with game_id, date, start_utc, home, away, total_line."""
     home, away = game["home"], game["away"]
     base = {k: game.get(k) for k in ("game_id", "date", "start_utc", "home", "away")}
@@ -168,7 +168,7 @@ def game_legs(game, JA, JM, puck_lines=PUCK_LINES, total_steps=TOTAL_STEPS):
             for ln in (-pl, pl):
                 add("Puck line", side, team, ln, f"{team} {ln:+g}", pl != 1.5)
     tl = float(game["total_line"])
-    lines = sorted({tl} | {tl + 0.5 * k for k in range(-total_steps, total_steps + 1)})
+    lines = sorted({tl} | {tl + k for k in range(-total_alt, total_alt + 1)})   # posted line may be whole
     for ln in (x for x in lines if x > 0):
         for side in ("over", "under"):
             add("Total", side, None, ln, f"{side.title()} {ln:g} ({away}/{home})", ln != tl)

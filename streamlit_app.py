@@ -510,8 +510,8 @@ with tab_parlay:
                               "Win %": v["p"], "Push": v["push"].map(lambda x: pct(x) if x > 1e-9 else ""),
                               "Fair odds": (v["p"] / (1 - v["push"])).map(american), "Model alone": v["model_p"]})
         st.caption("Tick legs to combine them. Legs from the same game are priced together on that game's score grid "
-                   "(a team's puck line and the Under aren't independent). Whole-number totals can push: a push "
-                   "doesn't lose the parlay, so it counts toward the combined chance; fair odds exclude the push.")
+                   "(a team's puck line and the Under aren't independent). A whole-number posted total can push: a "
+                   "push doesn't lose the parlay, so it counts toward the combined chance; fair odds exclude the push.")
         ev_ = st.dataframe(shown, hide_index=True, width="stretch", height=380, on_select="rerun",
                            selection_mode="multi-row", key="legs_tbl", column_config={
                                "Win %": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1),
