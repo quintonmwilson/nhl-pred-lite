@@ -20,8 +20,8 @@ Sportsbook odds: if an Odds API key is set (see nhl_odds.py), each refresh pulls
 prices (~3 credits), puts them in the artifact for the app's Edges board, and updates model/edge_log.csv:
 every side of every priced market, with its price and model edge when first logged ("open") and the latest
 pre-game price ("close"), then the result and closing-line value once the game is final.
-To save Odds API credits the Daily refresh workflow pulls odds ONCE a day, shortly before the first puck drop
-(the morning run uses --no-odds), so open and close are usually the same price and CLV is ~0:
+To save Odds API credits the Daily refresh workflow pulls odds ONCE a day, in the 9 AM ET morning run, so open
+and close are usually the same price and CLV is ~0. For a fresher pre-game price, run the evening mode by hand:
   python refresh.py --skip-fetch --push   (late run: skips the slow data fetch, still pulls fresh odds)
   python refresh.py --no-odds             # don't call the odds API this run
 
