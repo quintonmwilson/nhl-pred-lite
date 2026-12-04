@@ -17,7 +17,8 @@ called odds_api_key.txt in the project folder (add that file to .gitignore).
     Windows (once, then open a new terminal):   setx ODDS_API_KEY "your-key-here"
 
 Cost: one pull = 3 markets x 1 region-equivalent = about 3 credits (both books are requested by name, and the
-API counts up to 10 named books as one region). The free plan has 500 credits/month; 2 pulls a day ~ 180.
+API counts up to 10 named books as one region). The free plan has 500 credits/month; the
+Daily refresh workflow pulls once a day (evening run) ~ 90/month. 2 pulls a day would be ~ 180.
 Each pull prints the credits it used and how many remain, so you can confirm the cost.
 
 Usage:

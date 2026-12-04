@@ -3,8 +3,12 @@
 # (scheduled workflows never run from any other path or branch).
 #
 #   morning  full refresh: last night's results, periods, goalies, shots/xG, schedule, retrain,
-#            opening odds, prediction + edge logs
-#   evening  closing odds before puck drop (refresh.py --skip-fetch: no data fetch)
+#            prediction + edge logs. NO odds pull (--no-odds) - saves Odds API credits.
+#   evening  the day's ONE odds pull, before puck drop (refresh.py --skip-fetch: no data fetch)
+#
+# ODDS BUDGET: one pull = 3 credits (moneyline, puck line, total; Hard Rock + Pinnacle in the same call).
+# One pull a day ~ 90 credits/month, leaving room on the free 500/month key shared with the NBA app.
+# With one pull per game the edge log's open and close prices are usually the same, so CLV is ~0.
 #
 # TIMING: GitHub's own scheduler has been starting these runs 3-6 HOURS late (Oct 21 - Nov 3: morning runs
 # began 1:30-3:30 PM ET, evening runs 9-11 PM ET, after most puck drops). So:
@@ -103,7 +107,7 @@ jobs:
           if [ "$MODE" = "evening" ]; then
             python refresh.py --skip-fetch --push
           else
-            python refresh.py --push
+            python refresh.py --push --no-odds
           fi
 
       - name: Run summary
