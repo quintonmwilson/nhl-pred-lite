@@ -1,37 +1,5 @@
 [
  {
-  "game_id": 2026020460,
-  "date": "2026-12-04",
-  "start_utc": "2026-12-05T00:00:00Z",
-  "game_type": 2,
-  "home": "NYI",
-  "away": "SJS"
- },
- {
-  "game_id": 2026020461,
-  "date": "2026-12-04",
-  "start_utc": "2026-12-05T01:00:00Z",
-  "game_type": 2,
-  "home": "STL",
-  "away": "CHI"
- },
- {
-  "game_id": 2026020462,
-  "date": "2026-12-04",
-  "start_utc": "2026-12-05T02:00:00Z",
-  "game_type": 2,
-  "home": "VAN",
-  "away": "BUF"
- },
- {
-  "game_id": 2026020463,
-  "date": "2026-12-04",
-  "start_utc": "2026-12-05T03:00:00Z",
-  "game_type": 2,
-  "home": "ANA",
-  "away": "SEA"
- },
- {
   "game_id": 2026020464,
   "date": "2026-12-05",
   "start_utc": "2026-12-05T18:00:00Z",
@@ -206,5 +174,85 @@
   "game_type": 2,
   "home": "VAN",
   "away": "WSH"
+ },
+ {
+  "game_id": 2026020486,
+  "date": "2026-12-08",
+  "start_utc": "2026-12-09T00:00:00Z",
+  "game_type": 2,
+  "home": "MTL",
+  "away": "VGK"
+ },
+ {
+  "game_id": 2026020487,
+  "date": "2026-12-08",
+  "start_utc": "2026-12-09T00:00:00Z",
+  "game_type": 2,
+  "home": "OTT",
+  "away": "ANA"
+ },
+ {
+  "game_id": 2026020488,
+  "date": "2026-12-08",
+  "start_utc": "2026-12-09T00:00:00Z",
+  "game_type": 2,
+  "home": "FLA",
+  "away": "BOS"
+ },
+ {
+  "game_id": 2026020490,
+  "date": "2026-12-08",
+  "start_utc": "2026-12-09T00:00:00Z",
+  "game_type": 2,
+  "home": "CAR",
+  "away": "NYR"
+ },
+ {
+  "game_id": 2026020492,
+  "date": "2026-12-08",
+  "start_utc": "2026-12-09T00:00:00Z",
+  "game_type": 2,
+  "home": "WPG",
+  "away": "PHI"
+ },
+ {
+  "game_id": 2026020489,
+  "date": "2026-12-08",
+  "start_utc": "2026-12-09T00:30:00Z",
+  "game_type": 2,
+  "home": "PIT",
+  "away": "CHI"
+ },
+ {
+  "game_id": 2026020491,
+  "date": "2026-12-08",
+  "start_utc": "2026-12-09T01:00:00Z",
+  "game_type": 2,
+  "home": "STL",
+  "away": "COL"
+ },
+ {
+  "game_id": 2026020493,
+  "date": "2026-12-08",
+  "start_utc": "2026-12-09T01:00:00Z",
+  "game_type": 2,
+  "home": "CGY",
+  "away": "NSH"
+ },
+ {
+  "game_id": 2026020494,
+  "date": "2026-12-08",
+  "start_utc": "2026-12-09T01:00:00Z",
+  "game_type": 2,
+  "home": "MIN",
+  "away": "EDM"
+ },
+ {
+  "game_id": 2026020495,
+  "date": "2026-12-08",
+  "start_utc": "2026-12-09T03:00:00Z",
+  "game_type": 2,
+  "home": "SJS",
+  "away": "SEA"
  }
 ]
