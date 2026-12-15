@@ -1,45 +1,5 @@
 [
  {
-  "game_id": 2026020531,
-  "date": "2026-12-14",
-  "start_utc": "2026-12-14T19:00:00Z",
-  "game_type": 2,
-  "home": "OTT",
-  "away": "BUF"
- },
- {
-  "game_id": 2026020532,
-  "date": "2026-12-14",
-  "start_utc": "2026-12-15T00:00:00Z",
-  "game_type": 2,
-  "home": "PHI",
-  "away": "FLA"
- },
- {
-  "game_id": 2026020533,
-  "date": "2026-12-14",
-  "start_utc": "2026-12-15T00:30:00Z",
-  "game_type": 2,
-  "home": "MTL",
-  "away": "EDM"
- },
- {
-  "game_id": 2026020534,
-  "date": "2026-12-14",
-  "start_utc": "2026-12-15T02:00:00Z",
-  "game_type": 2,
-  "home": "COL",
-  "away": "UTA"
- },
- {
-  "game_id": 2026020535,
-  "date": "2026-12-14",
-  "start_utc": "2026-12-15T03:00:00Z",
-  "game_type": 2,
-  "home": "SJS",
-  "away": "VAN"
- },
- {
   "game_id": 2026020536,
   "date": "2026-12-15",
   "start_utc": "2026-12-16T00:00:00Z",
@@ -222,5 +182,69 @@
   "game_type": 2,
   "home": "UTA",
   "away": "CAR"
+ },
+ {
+  "game_id": 2026020560,
+  "date": "2026-12-18",
+  "start_utc": "2026-12-18T18:00:00Z",
+  "game_type": 2,
+  "home": "OTT",
+  "away": "CHI"
+ },
+ {
+  "game_id": 2026020561,
+  "date": "2026-12-18",
+  "start_utc": "2026-12-19T00:00:00Z",
+  "game_type": 2,
+  "home": "NYR",
+  "away": "NSH"
+ },
+ {
+  "game_id": 2026020562,
+  "date": "2026-12-18",
+  "start_utc": "2026-12-19T00:00:00Z",
+  "game_type": 2,
+  "home": "PHI",
+  "away": "DET"
+ },
+ {
+  "game_id": 2026020563,
+  "date": "2026-12-18",
+  "start_utc": "2026-12-19T00:00:00Z",
+  "game_type": 2,
+  "home": "PIT",
+  "away": "SEA"
+ },
+ {
+  "game_id": 2026020559,
+  "date": "2026-12-18",
+  "start_utc": "2026-12-19T00:30:00Z",
+  "game_type": 2,
+  "home": "BUF",
+  "away": "MTL"
+ },
+ {
+  "game_id": 2026020564,
+  "date": "2026-12-18",
+  "start_utc": "2026-12-19T01:00:00Z",
+  "game_type": 2,
+  "home": "MIN",
+  "away": "ANA"
+ },
+ {
+  "game_id": 2026020565,
+  "date": "2026-12-18",
+  "start_utc": "2026-12-19T02:00:00Z",
+  "game_type": 2,
+  "home": "COL",
+  "away": "CAR"
+ },
+ {
+  "game_id": 2026020566,
+  "date": "2026-12-18",
+  "start_utc": "2026-12-19T03:00:00Z",
+  "game_type": 2,
+  "home": "VGK",
+  "away": "NYI"
  }
 ]
