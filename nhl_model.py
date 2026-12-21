@@ -57,7 +57,7 @@ DEFAULT_ALPHA = 0.03         # ridge strength on team ratings (per unit of curre
 DEFAULT_CARRYOVER = 0.7      # weight multiplier per season boundary crossed (1 = off); walk-forward tuned
 DEFAULT_SHOT_BLEND = 0.25    # share of team ratings from the shots model (0 = off); walk-forward tuned
 DEFAULT_XG_BLEND = 0.25      # share of team ratings from the xG model (0 = off); walk-forward tuned on totals
-DEFAULT_GOALIE_XG_BLEND = 0.0  # share of goalie ratings from GSAx instead of sv% (0 = sv% only); tune it
+DEFAULT_GOALIE_XG_BLEND = 0.5  # share of goalie ratings from GSAx instead of sv% (0 = sv% only); tune it
 DEFAULT_CONFIDENCE_K = 1.1   # spread multiplier on log(lam_home / lam_away) (1 = off). Walk-forward 2022-26:
                              # moneyline log-loss best at 1.1-1.2, puck line/3-way slightly worse above 1.2.
                              # Re-check with `python refresh.py --tune-k` as the season's log grows.
