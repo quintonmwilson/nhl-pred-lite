@@ -142,5 +142,61 @@
   "game_type": 2,
   "home": "ANA",
   "away": "COL"
+ },
+ {
+  "game_id": 2026020619,
+  "date": "2026-12-28",
+  "start_utc": "2026-12-28T19:00:00Z",
+  "game_type": 2,
+  "home": "MIN",
+  "away": "VGK"
+ },
+ {
+  "game_id": 2026020620,
+  "date": "2026-12-28",
+  "start_utc": "2026-12-29T00:00:00Z",
+  "game_type": 2,
+  "home": "BUF",
+  "away": "DET"
+ },
+ {
+  "game_id": 2026020621,
+  "date": "2026-12-28",
+  "start_utc": "2026-12-29T00:00:00Z",
+  "game_type": 2,
+  "home": "FLA",
+  "away": "NSH"
+ },
+ {
+  "game_id": 2026020622,
+  "date": "2026-12-28",
+  "start_utc": "2026-12-29T00:00:00Z",
+  "game_type": 2,
+  "home": "WSH",
+  "away": "EDM"
+ },
+ {
+  "game_id": 2026020623,
+  "date": "2026-12-28",
+  "start_utc": "2026-12-29T00:00:00Z",
+  "game_type": 2,
+  "home": "CAR",
+  "away": "TBL"
+ },
+ {
+  "game_id": 2026020624,
+  "date": "2026-12-28",
+  "start_utc": "2026-12-29T00:00:00Z",
+  "game_type": 2,
+  "home": "WPG",
+  "away": "SJS"
+ },
+ {
+  "game_id": 2026020625,
+  "date": "2026-12-28",
+  "start_utc": "2026-12-29T02:30:00Z",
+  "game_type": 2,
+  "home": "VAN",
+  "away": "LAK"
  }
 ]
