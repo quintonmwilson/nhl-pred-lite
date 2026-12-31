@@ -1,45 +1,5 @@
 [
  {
-  "game_id": 2026020637,
-  "date": "2026-12-30",
-  "start_utc": "2026-12-30T21:00:00Z",
-  "game_type": 2,
-  "home": "NYI",
-  "away": "WSH"
- },
- {
-  "game_id": 2026020638,
-  "date": "2026-12-30",
-  "start_utc": "2026-12-31T00:00:00Z",
-  "game_type": 2,
-  "home": "FLA",
-  "away": "BUF"
- },
- {
-  "game_id": 2026020639,
-  "date": "2026-12-30",
-  "start_utc": "2026-12-31T00:30:00Z",
-  "game_type": 2,
-  "home": "BOS",
-  "away": "EDM"
- },
- {
-  "game_id": 2026020640,
-  "date": "2026-12-30",
-  "start_utc": "2026-12-31T02:30:00Z",
-  "game_type": 2,
-  "home": "VAN",
-  "away": "SEA"
- },
- {
-  "game_id": 2026020641,
-  "date": "2026-12-30",
-  "start_utc": "2026-12-31T03:00:00Z",
-  "game_type": 2,
-  "home": "LAK",
-  "away": "TOR"
- },
- {
   "game_id": 2026020642,
   "date": "2026-12-31",
   "start_utc": "2026-12-31T19:00:00Z",
@@ -254,5 +214,45 @@
   "game_type": 2,
   "home": "SEA",
   "away": "NYI"
+ },
+ {
+  "game_id": 2026020669,
+  "date": "2027-01-03",
+  "start_utc": "2027-01-03T20:00:00Z",
+  "game_type": 2,
+  "home": "PIT",
+  "away": "EDM"
+ },
+ {
+  "game_id": 2026020670,
+  "date": "2027-01-03",
+  "start_utc": "2027-01-03T23:00:00Z",
+  "game_type": 2,
+  "home": "NYR",
+  "away": "CBJ"
+ },
+ {
+  "game_id": 2026020671,
+  "date": "2027-01-03",
+  "start_utc": "2027-01-04T00:00:00Z",
+  "game_type": 2,
+  "home": "STL",
+  "away": "CGY"
+ },
+ {
+  "game_id": 2026020672,
+  "date": "2027-01-03",
+  "start_utc": "2027-01-04T01:00:00Z",
+  "game_type": 2,
+  "home": "ANA",
+  "away": "PHI"
+ },
+ {
+  "game_id": 2026020673,
+  "date": "2027-01-03",
+  "start_utc": "2027-01-04T01:00:00Z",
+  "game_type": 2,
+  "home": "SEA",
+  "away": "VAN"
  }
 ]
